@@ -5,3 +5,6 @@ dist/
 Thumbs.db
 *.log
 .astro/
+studio/.local/
+studio/.wrangler/
+studio/.dev.vars*

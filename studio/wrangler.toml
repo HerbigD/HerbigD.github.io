@@ -1,0 +1,13 @@
+name = "herbigd-studio"
+main = "worker.js"
+workers_dev = true
+preview_urls = false
+compatibility_date = "2026-06-01"
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+[[d1_databases]]
+binding = "DB"
+database_name = "herbigd-studio"
+database_id = "8081b83d-add9-4bb4-9463-27b7925a1ca7"

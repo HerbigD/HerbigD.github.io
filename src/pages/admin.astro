@@ -1,0 +1,14 @@
+---
+const target = import.meta.env.DEV
+  ? 'http://127.0.0.1:4390/'
+  : import.meta.env.PUBLIC_STUDIO_URL || 'https://herbigd-studio.ai-dk.workers.dev/';
+---
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <meta http-equiv="refresh" content={`0;url=${target}`} />
+    <title>写作 · 头大的D</title>
+  </head>
+  <body><a href={target}>进入写作后台</a></body>
+</html>
