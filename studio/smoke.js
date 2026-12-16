@@ -2,7 +2,7 @@ import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-const base = "http://127.0.0.1:4390";
+const base = "http://127.0.0.1:4490";
 const server = spawn(process.execPath, ["local.js"], {
   env: { ...process.env, STUDIO_TEST: "1", STUDIO_KEY: "testing" },
   stdio: ["ignore", "pipe", "inherit"],
@@ -25,7 +25,72 @@ try {
   await page.locator("[name=key]").fill("testing");
   await click("进入写作台");
   await page.waitForSelector(".entry");
-  await page.screenshot({ path: "/private/tmp/shelf.png" });
+  await click("#22");
+  const body = page.locator(".write .prose");
+  await body.waitFor();
+  assert.equal(await body.getAttribute("contenteditable"), "true");
+  console.log("lyric", await body.locator(".lyric").count());
+  assert.equal(await body.locator(".lyric").count(), 1);
+  await body.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.insertText("批量测试结尾");
+  await click("加入待发布");
+  await click("待发布 (1)");
+  await click("退回草稿箱");
+  await click("#22");
+  assert.equal(await body.locator(".lyric").count(), 1);
+  assert((await body.innerText()).includes("批量测试结尾"));
+  await click("加入待发布");
+  for (const name of ["一起发布", "留到下次"]) {
+    await click("新建文章");
+    await page.locator(".title").fill(name);
+    await body.fill("批量测试");
+    await click("加入待发布");
+  }
+  await click("待发布 (3)");
+  await page
+    .locator("article")
+    .filter({ hasText: "留到下次" })
+    .locator("input")
+    .uncheck();
+  await page
+    .locator("article")
+    .filter({ hasText: "#22" })
+    .getByText("预览")
+    .click();
+  await page.waitForSelector(".preview .lyric");
+  await click("返回待发布");
+  await page.locator("summary").first().click();
+  await page.waitForSelector(".changes .add");
+  await click("本地发布 2 项");
+  await page
+    .getByText("待发布 (1)", { exact: true })
+    .waitFor({ timeout: 20000 });
+  await click("发布记录");
+  assert.equal(
+    await page
+      .locator(".record")
+      .first()
+      .waitFor()
+      .then(() => page.locator(".record").count()),
+    2,
+  );
+  await click("写作台");
+  await click("留到下次");
+  await click("删除草稿");
+  await page.waitForSelector(".entry");
+  const rendered = await (
+    await page.request.get("http://127.0.0.1:4491/diary/diary_26/")
+  ).text();
+  assert(
+    rendered.includes("批量测试结尾") &&
+      rendered.includes('class="lyric"') &&
+      rendered.includes("Moonage Daydream") &&
+      rendered.includes("测试结果"),
+  );
+  console.log("batch OK");
+
   await click("新建文章");
   const title = "写作测试 " + Date.now();
   await page.locator(".title").fill(title);
@@ -98,7 +163,7 @@ try {
   assert(itemUrl.includes("/belongings/"));
   await page.goto(itemUrl);
   assert.equal(await page.locator(".post-subtitle").innerText(), "副标题测试");
-  await page.goto("http://127.0.0.1:4391/belongings/");
+  await page.goto("http://127.0.0.1:4491/belongings/");
   assert(
     await page
       .locator(".media-cover-card")

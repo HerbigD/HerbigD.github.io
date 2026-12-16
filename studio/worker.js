@@ -1,4 +1,11 @@
-import { collections, listId, kind, pack, unpack } from "./formats.js";
+import {
+  lyricPattern,
+  collections,
+  listId,
+  kind,
+  pack,
+  unpack,
+} from "./formats.js";
 import { github } from "./github.js";
 import { check, encode } from "./util.js";
 import YAML from "yaml";
@@ -9,6 +16,17 @@ const url64 = (bytes) =>
 const mediaPath = /^\/api\/image\/([a-f0-9]{32}\.webp)$/;
 const conflict = "文章已在别处修改，请保留当前文字并刷新核对版本";
 const categories = ["diary", "tennis", "fitness", "diet", "other"];
+function validRef(d) {
+  return (
+    d &&
+    ((d.id === listId && d.section === "list") ||
+      (/^(diary|thoughts|belongings)\/[a-zA-Z0-9_-]+\.md$/.test(d.id) &&
+        collections.includes(d.section))) &&
+    Number.isSafeInteger(d.version) &&
+    d.version >= 0
+  );
+}
+
 function parse(id, { base, text }) {
   const match = text.match(
     /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?([\s\S]*)$/,
@@ -18,7 +36,9 @@ function parse(id, { base, text }) {
   const body = match[2];
   const type = kind(id);
   const parts = type ? unpack(type, body) : null;
-  const locked = type ? !parts : /<(?!img\b|br\b)[a-z!]/i.test(body);
+  const locked = type
+    ? !parts
+    : /<(?!img\b|br\b)[a-z!]/i.test(body.replace(lyricPattern, ""));
   return {
     ...meta,
     id,
@@ -225,6 +245,22 @@ async function route(req, env, local) {
     return json(true, { headers: { "Set-Cookie": set(sessionName, "", 0) } });
   }
   const repo = local || github(session.token);
+  if (p === "/api/history") {
+    const { results } = await db(
+      "SELECT * FROM releases ORDER BY created DESC LIMIT 30",
+    ).all();
+    const runs =
+      local || !results.length
+        ? new Map()
+        : await repo.recentRuns().catch(() => new Map());
+    return json(
+      results.map((r) => ({
+        ...r,
+        entries: JSON.parse(r.entries),
+        status: local ? "本地已发布" : runs.get(r.sha) || "查看部署",
+      })),
+    );
+  }
   if (p === "/api/list") {
     const { files } = await repo.read();
     const list = new Map(
@@ -235,6 +271,7 @@ async function route(req, env, local) {
       const d = JSON.parse(r.data);
       list.set(r.id, {
         ...d,
+        original: list.get(r.id) || null,
         version: r.version,
         updated: r.updated,
         draft: true,
@@ -270,13 +307,116 @@ async function route(req, env, local) {
     return json("/api/image/" + name);
   }
   const d = await req.json();
-  check(
-    ((d.id === listId && d.section === "list") ||
-      (/^(diary|thoughts|belongings)\/[a-zA-Z0-9_-]+\.md$/.test(d.id) &&
-        collections.includes(d.section))) &&
-      Number.isSafeInteger(d.version) &&
-      d.version >= 0,
-  );
+  if (p === "/api/batch" || p === "/api/publish" || p === "/api/withdraw") {
+    const batch = p !== "/api/publish";
+    const refs = batch ? d.items : [d];
+    check(
+      Array.isArray(refs) &&
+        refs.length &&
+        refs.every(validRef) &&
+        new Set(refs.map((x) => x.id)).size === refs.length,
+    );
+    const keys = JSON.stringify(
+      refs.map(({ id, version }) => ({ id, version })),
+    );
+    const match = `(id,version) IN (SELECT json_extract(value,'$.id'),json_extract(value,'$.version') FROM json_each(?))`;
+    const readDrafts = async () => {
+      const { results } = await db(
+        "SELECT id,version,data FROM drafts WHERE " + match,
+        keys,
+      ).all();
+      const rows = new Map(results.map((r) => [r.id, JSON.parse(r.data)]));
+      return refs.map((r) => {
+        const doc = rows.get(r.id);
+        check(
+          doc &&
+            validRef(doc) &&
+            doc.id === r.id &&
+            doc.section === r.section &&
+            (!batch || doc.ready === true),
+          r.id + " 版本或待发布状态已改变，请刷新",
+          409,
+        );
+        return doc;
+      });
+    };
+    const drafts = await readDrafts();
+    if (p === "/api/withdraw") {
+      const result = await db(
+        `UPDATE drafts SET data=json_set(data,'$.ready',json('false')),version=version+1,updated=? WHERE ${match} AND (SELECT count(*) FROM drafts WHERE ${match})=?`,
+        now,
+        keys,
+        keys,
+        refs.length,
+      ).run();
+      check(result.meta.changes === refs.length, conflict, 409);
+      return json(true);
+    }
+    const { head, files } = await repo.read();
+    const paths = new Set(),
+      images = new Map(),
+      posts = [];
+    for (const draft of drafts) {
+      const path =
+        draft.id === listId
+          ? listId
+          : draft.section + "/" + draft.id.split("/")[1];
+      check(
+        !paths.has(path) &&
+          (!draft.base || path === draft.id) &&
+          (files[path]?.base || null) === draft.base,
+        "《" + draft.title + "》" + conflict,
+        409,
+      );
+      paths.add(path);
+      let text;
+      try {
+        text = serialize(draft);
+      } catch (e) {
+        if (e instanceof Response)
+          check(false, "《" + draft.title + "》" + (await e.text()));
+        throw e;
+      }
+      for (const name of new Set(
+        [...text.matchAll(/\/api\/image\/([a-f0-9]{32}\.webp)/g)].map(
+          (m) => m[1],
+        ),
+      )) {
+        if (!images.has(name)) {
+          const image = await db(
+            "SELECT data FROM media WHERE name=?",
+            name,
+          ).first();
+          check(image, "《" + draft.title + "》草稿图片丢失");
+          images.set(name, { name, data: image.data });
+        }
+        text = text.replaceAll("/api/image/" + name, "/image/studio/" + name);
+      }
+      check(!text.includes("/api/image/"), "图片地址异常");
+      posts.push({ path, text, title: draft.title });
+    }
+    // Recheck after network reads. Concurrent saves during the commit survive cleanup.
+    await readDrafts();
+    const sha = await repo.commit(head, posts, [...images.values()]);
+    const entries = posts.map(({ path, title }) => ({ path, title }));
+    const release = { sha, path: entries[0].path, entries };
+    try {
+      await env.DB.batch([
+        db(
+          "INSERT INTO releases VALUES(?,?,?)",
+          sha,
+          Date.now(),
+          JSON.stringify(entries),
+        ),
+        db("DELETE FROM drafts WHERE " + match, keys),
+      ]);
+    } catch {
+      release.warning =
+        "提交成功，但发布记录和草稿清理失败，请核对 GitHub 后再操作。";
+    }
+    return json(release);
+  }
+  check(validRef(d));
   if (p === "/api/discard") {
     const result = await db(
       "DELETE FROM drafts WHERE id=? AND version=?",
@@ -287,6 +427,9 @@ async function route(req, env, local) {
     return json(true);
   }
   if (p === "/api/save") {
+    delete d.original;
+    delete d.stale;
+    if (d.ready) serialize({ ...d });
     const data = JSON.stringify(d);
     check(data.length < 300000 && typeof d.body === "string", "文章过长");
     const result =
@@ -306,47 +449,6 @@ async function route(req, env, local) {
           ).run();
     check(result.meta.changes, conflict, 409);
     return json(d.version + 1);
-  }
-  if (p === "/api/publish") {
-    const row = await db(
-      "SELECT * FROM drafts WHERE id=? AND version=?",
-      d.id,
-      d.version,
-    ).first();
-    check(row, conflict, 409);
-    const draft = JSON.parse(row.data);
-    const { head, files } = await repo.read();
-    const path =
-      d.id === listId ? listId : draft.section + "/" + d.id.split("/")[1];
-    check(
-      (!draft.base || path === d.id) &&
-        (files[path]?.base || null) === draft.base,
-      conflict,
-      409,
-    );
-    const images = [];
-    let text = serialize(draft);
-    for (const name of new Set(
-      [...text.matchAll(/\/api\/image\/([a-f0-9]{32}\.webp)/g)].map(
-        (m) => m[1],
-      ),
-    )) {
-      const image = await db(
-        "SELECT data FROM media WHERE name=?",
-        name,
-      ).first();
-      check(image, "草稿图片丢失");
-      images.push({ name, data: image.data });
-      text = text.replaceAll("/api/image/" + name, "/image/studio/" + name);
-    }
-    check(!text.includes("/api/image/"), "图片地址异常");
-    const sha = await repo.commit(head, path, text, images);
-    await db(
-      "DELETE FROM drafts WHERE id=? AND version=?",
-      d.id,
-      d.version,
-    ).run();
-    return json({ sha, path });
   }
   check(false, "接口不存在", 404);
 }

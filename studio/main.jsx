@@ -1,3 +1,5 @@
+import { Review, Changes } from "./Review.jsx";
+import { Lyric, normalizeLyrics } from "./lyric.js";
 import Blocks from "./Blocks.jsx";
 import { kind, pack } from "./formats.js";
 import React, { useState, useEffect, useRef } from "react";
@@ -68,6 +70,8 @@ function theme() {
     getComputedStyle(el).colorScheme === "dark" ? "light" : "dark";
 }
 function App() {
+  const [panel, setPanel] = useState(""),
+    [peek, setPeek] = useState(null);
   const [auth, setAuth] = useState(null),
     [list, setList] = useState(null),
     [doc, setDoc] = useState(null),
@@ -109,33 +113,47 @@ function App() {
     };
   }, [release?.sha]);
   const annual = list?.find((d) => d.section === "list");
-  if (doc)
+  const pending = (list || []).filter((d) => d.ready);
+  async function close(result) {
+    if (result) {
+      setRelease({
+        ...result,
+        status: local ? "本地已发布" : "已提交",
+        path: "/" + result.path.replace(/\.md$/, "").toLowerCase() + "/",
+      });
+      tab("全部");
+      search("");
+    }
+    setPanel("");
+    setDoc(null);
+    setList(null);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    await refresh();
+  }
+  if (doc) return <Desk initial={doc} close={close} />;
+  if (panel && list)
     return (
-      <Desk
-        initial={doc}
-        close={async (sha) => {
-          if (sha) {
-            setRelease({
-              sha: sha.sha,
-              status: local ? "本地已发布" : "已提交",
-              path: "/" + sha.path.replace(/\.md$/, "").toLowerCase() + "/",
-            });
-            tab("全部");
-            search("");
-          }
-          setDoc(null);
-          setList(null);
-          window.scrollTo({ top: 0, behavior: "instant" });
-          await refresh();
-        }}
-      />
+      <>
+        <div hidden={!!peek}>
+          <Review
+            docs={pending}
+            close={close}
+            local={local}
+            api={api}
+            preview={setPeek}
+            edit={setDoc}
+            history={panel === "history"}
+          />
+        </div>
+        {peek && <Desk initial={peek} readOnly close={() => setPeek(null)} />}
+      </>
     );
   const rows = (list || [])
     .filter(
       (d) =>
         ((filter === "全部" && d.section !== "list") ||
           filter === sections[d.section] ||
-          (filter === "草稿箱" && d.draft)) &&
+          (filter === "草稿箱" && d.draft && !d.ready)) &&
         (d.title + " " + d.body)
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
@@ -154,6 +172,9 @@ function App() {
         </a>
         <aside>
           {local && <small>本地体验</small>}
+          {auth && (
+            <button onClick={() => setPanel("history")}>发布记录</button>
+          )}
           <button title="切换明暗" onClick={theme}>
             <SunMoon />
           </button>
@@ -218,37 +239,49 @@ function App() {
                 写作台<span>.</span>
               </h1>
             </div>
-            <button
-              className="primary"
-              onClick={() =>
-                setDoc({
-                  title: "",
-                  body: "",
-                  section:
-                    filter === "Belongings"
-                      ? "belongings"
-                      : filter === "日记"
-                        ? "diary"
-                        : "thoughts",
-                  date: today(),
-                  base: null,
-                  version: 0,
-                })
-              }
-            >
-              <Plus />
-              {filter === "Belongings" ? "新建物品" : "新建文章"}
-            </button>
+            <aside className="createActions">
+              <button className="pending" onClick={() => setPanel("queue")}>
+                待发布 ({pending.length})
+              </button>
+              <button
+                className="primary"
+                onClick={() =>
+                  setDoc({
+                    title: "",
+                    body: "",
+                    section:
+                      filter === "Belongings"
+                        ? "belongings"
+                        : filter === "日记"
+                          ? "diary"
+                          : "thoughts",
+                    date: today(),
+                    base: null,
+                    version: 0,
+                  })
+                }
+              >
+                <Plus />
+                {filter === "Belongings" ? "新建物品" : "新建文章"}
+              </button>
+            </aside>
           </section>
           {release && (
             <div className="notice">
-              {release.status}{" "}
+              {release.warning || release.status}{" "}
+              {release.entries?.length > 1 && (
+                <button onClick={() => setPanel("history")}>
+                  查看 {release.entries.length} 项发布记录
+                </button>
+              )}{" "}
               <a
                 target="_blank"
                 rel="noopener"
                 href={
                   local
-                    ? "http://127.0.0.1:4391" + release.path
+                    ? "http://127.0.0.1:" +
+                      (Number(location.port) + 1) +
+                      release.path
                     : release.status === "已上线"
                       ? blog() + release.path
                       : "https://github.com/HerbigD/HerbigD.github.io/actions"
@@ -277,7 +310,7 @@ function App() {
                 >
                   {x}
                   {x === "草稿箱" && (
-                    <sup>{list.filter((d) => d.draft).length}</sup>
+                    <sup>{list.filter((d) => d.draft && !d.ready).length}</sup>
                   )}
                 </button>
               ))}
@@ -308,11 +341,13 @@ function App() {
               <small className={d.draft ? "wine" : ""}>
                 {d.stale
                   ? "冲突"
-                  : d.draft
-                    ? "草稿"
-                    : d.section !== "belongings" && d.date < "2026"
-                      ? "隐藏"
-                      : "已发布"}
+                  : d.ready
+                    ? "待发布"
+                    : d.draft
+                      ? "草稿"
+                      : d.section !== "belongings" && d.date < "2026"
+                        ? "隐藏"
+                        : "已发布"}
               </small>
               <ChevronRight />
             </button>
@@ -366,12 +401,12 @@ async function upload(file) {
   }
   throw Error("压缩后仍过大，请缩小图片");
 }
-function Desk({ initial, close }) {
+function Desk({ initial, close, readOnly = false }) {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
   const [doc, setDoc] = useState(initial),
-    [preview, show] = useState(false),
+    [preview, show] = useState(readOnly),
     [busy, lock] = useState(false),
     [saving, say] = useState(initial.version ? "已保存" : ""),
     [err, error] = useState(""),
@@ -385,9 +420,9 @@ function Desk({ initial, close }) {
     uploading = useRef(false);
   const annual = doc.section === "list",
     item = doc.section === "belongings";
-  const frozen = initial.locked || initial.stale;
+  const frozen = readOnly || initial.locked || initial.stale;
   function change(fields) {
-    const next = { ...current.current, ...fields };
+    const next = { ...current.current, ready: false, ...fields };
     if (!next.id)
       next.id =
         next.section +
@@ -412,6 +447,7 @@ function Desk({ initial, close }) {
       try {
         version.current = await api("save", {
           ...data,
+          original: undefined,
           version: version.current,
         });
         saved.current = data;
@@ -472,11 +508,12 @@ function Desk({ initial, close }) {
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ underline: false, link: { openOnClick: false } }),
+      Lyric,
       picture,
       Markdown,
     ],
     editable: !frozen,
-    content: initial.parts ? "" : initial.body,
+    content: initial.parts ? "" : normalizeLyrics(initial.body),
     contentType: "markdown",
     shouldRerenderOnTransaction: true,
     editorProps: {
@@ -489,6 +526,42 @@ function Desk({ initial, close }) {
   useEffect(() => {
     editor?.setEditable(!busy && !preview && !frozen, false);
   }, [editor, busy, preview]);
+  async function enqueue() {
+    lock(true);
+    try {
+      change({ ready: true });
+      await save();
+      await close();
+    } catch (e) {
+      error(e.message);
+      lock(false);
+    }
+  }
+  async function discard() {
+    if (
+      !confirm(
+        initial.base
+          ? "放弃这篇的所有草稿修改并恢复仓库版本？"
+          : "删除这份未发布草稿？",
+      )
+    )
+      return;
+    clearTimeout(timer.current);
+    lock(true);
+    try {
+      await queue.current;
+      if (version.current)
+        await api("discard", {
+          id: doc.id,
+          version: version.current,
+          section: doc.section,
+        });
+      await close();
+    } catch (e) {
+      error(e.message);
+      lock(false);
+    }
+  }
   async function finish(publish) {
     if (busy || loading) return;
     if (
@@ -562,37 +635,46 @@ function Desk({ initial, close }) {
     [Undo2, "撤销", (c) => c.undo()],
     [Redo2, "重做", (c) => c.redo()],
   ];
+  const unavailable =
+    busy ||
+    loading ||
+    frozen ||
+    !doc.title.trim() ||
+    !doc.body.trim() ||
+    (!doc.version && !doc.draft && initial === doc);
   const count = editor?.getText().replace(/\s/g, "").length || 0;
   return (
     <div className="desk">
       <header className="bar">
         <button disabled={busy || loading} onClick={() => finish(false)}>
           <ArrowLeft />
-          写作台
+          {readOnly ? "返回待发布" : "写作台"}
         </button>
-        <aside>
-          <small role="status">
-            {loading ? "上传中…" : busy ? "处理中…" : saving}
-          </small>
-          <button onClick={() => show(!preview)}>
-            <Eye />
-            {preview ? "编辑" : "预览"}
-          </button>
-          <button
-            className="primary"
-            disabled={
-              busy ||
-              loading ||
-              frozen ||
-              !doc.title.trim() ||
-              !doc.body.trim() ||
-              (!doc.version && !doc.draft && initial === doc)
-            }
-            onClick={() => finish(true)}
-          >
-            {local ? "本地发布" : "发布"}
-          </button>
-        </aside>
+        {!readOnly && (
+          <aside>
+            <small role="status">
+              {loading ? "上传中…" : busy ? "处理中…" : saving}
+            </small>
+            <button onClick={() => show(!preview)}>
+              <Eye />
+              {preview ? "编辑" : "预览"}
+            </button>
+            <button
+              className="pending"
+              disabled={unavailable || doc.ready}
+              onClick={enqueue}
+            >
+              {doc.ready ? "已待发布" : "加入待发布"}
+            </button>
+            <button
+              className="primary"
+              disabled={unavailable}
+              onClick={() => finish(true)}
+            >
+              {local ? "本地发布" : "立即发布"}
+            </button>
+          </aside>
+        )}
       </header>
       {err && (
         <div role="alert">
@@ -606,32 +688,28 @@ function Desk({ initial, close }) {
           </button>
         </div>
       )}
-      {frozen && (
+      {!readOnly && frozen && (
         <div className="notice">
           {doc.stale
-            ? "远程版本已改变，草稿已保留。请复制内容后核对原文件。"
+            ? "仓库版本已改变，草稿已保留。请复制内容后核对原文件。"
             : "包含特殊 HTML 排版，已保护为只读。"}
         </div>
       )}
-      {initial.stale && (
-        <button
-          onClick={async () => {
-            if (confirm("清除冲突草稿并重新读取原文？请先复制要保留的内容。")) {
-              try {
-                await api("discard", {
-                  id: doc.id,
-                  version: version.current,
-                  section: doc.section,
-                });
-                close();
-              } catch (e) {
-                error(e.message);
-              }
-            }
-          }}
-        >
-          清除冲突草稿
-        </button>
+      {!readOnly && initial.ready && !doc.ready && (
+        <small>修改后已退回草稿，请重新加入待发布。</small>
+      )}
+      {!preview && (initial.version > 0 || doc !== initial) && (
+        <div className="draftControls">
+          <Changes
+            doc={{
+              ...doc,
+              original: initial.original || (initial.base ? initial : null),
+            }}
+          />
+          <button disabled={busy || loading} onClick={discard}>
+            {initial.base ? "放弃修改并恢复原文" : "删除草稿"}
+          </button>
+        </div>
       )}
       <section className="paper">
         {preview ? (

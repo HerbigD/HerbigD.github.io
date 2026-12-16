@@ -8,6 +8,9 @@ import { promisify } from "node:util";
 import { resolve, extname } from "node:path";
 import {
   mkdirSync,
+  unlinkSync,
+  renameSync,
+  rmSync,
   readFileSync,
   readdirSync,
   writeFileSync,
@@ -17,7 +20,9 @@ import {
 } from "node:fs";
 import { handle } from "./worker.js";
 import { check } from "./util.js";
-const dirName = process.env.STUDIO_TEST ? ".local/test" : ".local";
+const test = !!process.env.STUDIO_TEST;
+const dirName = test ? ".local/test-" + process.pid : ".local";
+const portBase = test ? 4490 : 4390;
 const root = dirName + "/site";
 mkdirSync(root, { recursive: true });
 for (const path of [
@@ -32,6 +37,17 @@ for (const path of [
 const sqlite = new DatabaseSync(dirName + "/private.sqlite");
 sqlite.exec(readFileSync("schema.sql", "utf8"));
 const DB = {
+  async batch(statements) {
+    sqlite.exec("BEGIN");
+    try {
+      const result = statements.map((s) => s.run());
+      sqlite.exec("COMMIT");
+      return result;
+    } catch (e) {
+      sqlite.exec("ROLLBACK");
+      throw e;
+    }
+  },
   prepare(sql) {
     const s = sqlite.prepare(sql);
     return {
@@ -62,33 +78,42 @@ const repo = {
     }
     return { files, head: hash(JSON.stringify(files)) };
   },
-  async commit(head, id, text, images) {
+  async commit(head, posts, images) {
     check(
       !building && head === repo.read().head,
       "正在构建或文章已变更，请稍后重试",
       409,
     );
     building = true;
-    const file = root + "/" + sourcePath(id);
-    const old = existsSync(file) ? readFileSync(file) : null;
+    const backups = new Map();
+    function write(path, content) {
+      const file = root + "/" + path;
+      backups.set(file, existsSync(file) ? readFileSync(file) : null);
+      writeFileSync(file, content);
+    }
     try {
       mkdirSync(root + "/public/image/studio", { recursive: true });
       for (const { name, data } of images)
-        writeFileSync(
-          root + "/public/image/studio/" + name,
-          Buffer.from(data, "base64"),
-        );
-      writeFileSync(file, text);
+        write("public/image/studio/" + name, Buffer.from(data, "base64"));
+      for (const { path, text } of posts) write(sourcePath(path), text);
       await promisify(execFile)(
         resolve("../node_modules/.bin/astro"),
-        ["build"],
+        ["build", "--outDir", "./dist-next"],
         { cwd: root },
       );
-      return hash(text);
+      const dist = root + "/dist";
+      rmSync(root + "/dist-previous", { recursive: true, force: true });
+      if (existsSync(dist)) renameSync(dist, root + "/dist-previous");
+      renameSync(root + "/dist-next", dist);
+      return hash(crypto.randomUUID());
     } catch (e) {
       console.error(e.stderr || e.message);
-      if (old) writeFileSync(file, old);
-      else (await import("node:fs")).unlinkSync(file);
+      for (const [file, old] of backups) {
+        if (old !== null) writeFileSync(file, old);
+        else if (existsSync(file)) unlinkSync(file);
+      }
+      if (!existsSync(root + "/dist") && existsSync(root + "/dist-previous"))
+        renameSync(root + "/dist-previous", root + "/dist");
       check(false, "本地构建失败，草稿已保留", 500);
     } finally {
       building = false;
@@ -109,14 +134,14 @@ const types = {
   ".xml": "application/xml",
   ".ico": "image/x-icon",
 };
-for (const port of [4390, 4391]) {
+for (const port of [portBase, portBase + 1]) {
   const origin = "http://127.0.0.1:" + port;
   createServer(async (req, res) => {
     try {
       check(req.headers.host === origin.slice(7));
       const url = new URL(req.url, origin);
       const p = decodeURIComponent(url.pathname);
-      if (port === 4390 && p.startsWith("/api/")) {
+      if (port === portBase && p.startsWith("/api/")) {
         const chunks = [];
         let size = 0;
         for await (const chunk of req) {
@@ -137,7 +162,7 @@ for (const port of [4390, 4391]) {
         return res.end(Buffer.from(await result.arrayBuffer()));
       }
       const dir = resolve(
-        port === 4391
+        port === portBase + 1
           ? root + "/dist"
           : p.startsWith("/image/")
             ? root + "/public"
@@ -156,4 +181,10 @@ for (const port of [4390, 4391]) {
     }
   }).listen(port, "127.0.0.1");
 }
-console.log("写作后台 http://127.0.0.1:4390/  本地口令", key);
+if (test)
+  process.on("SIGTERM", () => {
+    sqlite.close();
+    rmSync(dirName, { recursive: true, force: true });
+    process.exit();
+  });
+console.log("写作后台 http://127.0.0.1:" + portBase + "/  本地口令", key);

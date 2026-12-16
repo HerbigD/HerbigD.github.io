@@ -436,3 +436,101 @@ textarea:focus-visible {
     display: none;
   }
 }
+.pending {
+  padding: 9px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  color: var(--color-accent);
+}
+.review article,
+.draftControls {
+  border-bottom: 1px solid var(--color-border);
+  padding: 20px 0;
+}
+.review article .bar {
+  flex-wrap: wrap;
+}
+.review article label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.review input {
+  accent-color: var(--color-accent);
+  margin-right: 6px;
+}
+.review label,
+.changes summary {
+  cursor: pointer;
+}
+.review a,
+.changes summary {
+  color: var(--color-accent);
+  font: 14px/2 var(--font-sans);
+}
+.changes {
+  margin: 8px 0;
+}
+.changes pre {
+  font: 14px/1.8 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow: auto;
+  background: var(--color-surface);
+  padding: 12px;
+}
+.changes span {
+  display: block;
+}
+.changes .add {
+  background: #549e5338;
+}
+.changes .remove {
+  background: #c3535533;
+  text-decoration: line-through;
+}
+.batchActions {
+  padding: 20px 0;
+  position: sticky;
+  bottom: 0;
+  background: var(--color-bg);
+}
+.record {
+  display: block;
+}
+.draftControls > button {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .hero,
+  .desk .bar {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .desk .bar aside {
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .desk .bar {
+    padding: 6px 0;
+  }
+  .desk .bar small {
+    position: absolute;
+    right: 0;
+    top: 8px;
+  }
+  .desk .bar aside {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .toolbar {
+    top: 93px;
+  }
+  .shelf .bar aside {
+    gap: 9px;
+  }
+  .createActions {
+    flex-wrap: wrap;
+  }
+}

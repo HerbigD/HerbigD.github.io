@@ -117,3 +117,119 @@ for (const id of [
     assert.deepEqual(unpack(type, pack(type, parts)), parts);
   });
 }
+
+import { handle } from "./worker.js";
+import { github } from "./github.js";
+test("batch is all-or-nothing, deduplicates media and retains later changes", async () => {
+  const sql = new DatabaseSync(":memory:");
+  sql.exec(readFileSync("schema.sql", "utf8"));
+  const DB = {
+    batch: async (queries) => queries.map((q) => q.run()),
+    prepare(query) {
+      const stmt = sql.prepare(query);
+      return {
+        bind(...args) {
+          return {
+            run: () => ({ meta: stmt.run(...args) }),
+            first: () => stmt.get(...args),
+            all: () => ({ results: stmt.all(...args) }),
+          };
+        },
+      };
+    },
+  };
+  sql
+    .prepare("INSERT INTO sessions VALUES (?,?,?)")
+    .run("test", "local", Date.now() + 10000);
+  const image = "a".repeat(32) + ".webp";
+  sql.prepare("INSERT INTO media VALUES (?,?)").run(image, "AQID");
+  let commits = 0,
+    fail = true;
+  const files = { "diary/test.md": { base: "remote" } };
+  const repo = {
+    read: () => ({ head: "head", files }),
+    async commit(head, posts, images) {
+      commits++;
+      if (fail) throw new Response("changed", { status: 409 });
+      assert.equal(head, "head");
+      assert.equal(posts.length, 2);
+      assert.equal(images.length, 1);
+      assert(posts.every((p) => p.text.includes("/image/studio/" + image)));
+      sql.exec("UPDATE drafts SET version=version+1 WHERE id='diary/test.md'");
+      return "f".repeat(40);
+    },
+  };
+  const origin = "https://example.test";
+  const post = (path, data) =>
+    handle(
+      new Request(origin + "/api/" + path, {
+        method: "POST",
+        headers: { cookie: "studio=test", origin, "X-Studio": "1" },
+        body: JSON.stringify(data),
+      }),
+      { DB },
+      repo,
+    );
+  const items = ["one", "test", "other"].map((name) => ({
+    id: "diary/" + name + ".md",
+    section: "diary",
+    version: 0,
+    title: name,
+    date: "2026-11-01",
+    body: "![](/api/image/" + image + ")",
+    base: name === "test" ? "old" : null,
+    ready: name !== "other",
+  }));
+  for (const d of items) d.version = await (await post("save", d)).json();
+  assert.equal((await post("batch", { items })).status, 409);
+  const batch = { items: items.slice(0, 2) };
+  assert.equal((await post("batch", batch)).status, 409);
+  assert.equal(commits, 0);
+  files["diary/test.md"].base = "old";
+  assert.equal((await post("batch", batch)).status, 409);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM drafts").get().n, 3);
+  fail = false;
+  assert.equal((await post("batch", batch)).status, 200);
+  assert.equal(commits, 2);
+  assert.deepEqual(
+    sql
+      .prepare("SELECT id FROM drafts ORDER BY id")
+      .all()
+      .map((d) => d.id),
+    ["diary/other.md", "diary/test.md"],
+  );
+  assert.equal(
+    JSON.parse(sql.prepare("SELECT entries FROM releases").get().entries)
+      .length,
+    2,
+  );
+});
+test("one GitHub mutation contains all paths with expected head", async (t) => {
+  const mock = t.mock.method(globalThis, "fetch", async (_, opts) => {
+    const input = JSON.parse(opts.body).variables.input;
+    assert.equal(input.expectedHeadOid, "before");
+    assert.deepEqual(
+      input.fileChanges.additions.map((a) => a.path),
+      [
+        "src/pages/2026-list.md",
+        "src/content/diary/test.md",
+        "public/image/studio/a.webp",
+      ],
+    );
+    return Response.json({
+      data: { createCommitOnBranch: { commit: { oid: "after" } } },
+    });
+  });
+  assert.equal(
+    await github("dummy").commit(
+      "before",
+      [
+        { path: listId, text: "清单" },
+        { path: "diary/test.md", text: "日记" },
+      ],
+      [{ name: "a.webp", data: "AQID" }],
+    ),
+    "after",
+  );
+  assert.equal(mock.mock.callCount(), 1);
+});

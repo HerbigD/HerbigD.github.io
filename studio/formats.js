@@ -32,12 +32,10 @@ export function unpack(type, body) {
       else if (line.startsWith("- ") && blocks.length) {
         const value = line.slice(2);
         const done = /^~~.*~~$/.test(value);
-        blocks
-          .at(-1)
-          .items.push({
-            text: decode(done ? value.slice(2, -2) : value),
-            done,
-          });
+        blocks.at(-1).items.push({
+          text: decode(done ? value.slice(2, -2) : value),
+          done,
+        });
       } else return null;
     }
   } else if (type === "now") {
@@ -114,3 +112,7 @@ export function pack(type, { blocks, comments, intro }) {
     .join("\n\n")
     .trim();
 }
+
+// Older diary entries sometimes omit the closing figure tag.
+export const lyricPattern =
+  /<figure class="lyric">\s*<blockquote>((?:[^<]|<br\s*\/?>)*)<\/blockquote>(?:\s*<figcaption>([^<]*)<\/figcaption>)?(?:\s*<\/figure>)?/gi;

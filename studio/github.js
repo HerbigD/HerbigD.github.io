@@ -59,17 +59,23 @@ export function github(token) {
         }
       return { head: target.ref.target.oid, files };
     },
-    async commit(head, path, text, images) {
+    async commit(head, posts, images) {
       const input = {
         branch: { repositoryNameWithOwner: repo, branchName: "master" },
         expectedHeadOid: head,
-        message: { headline: "Publish " + path },
+        message: {
+          headline:
+            posts.length === 1
+              ? "Publish " + posts[0].path
+              : "Publish " + posts.length + " blog updates",
+          body: posts.map((p) => p.path).join("\n"),
+        },
         fileChanges: {
           additions: [
-            {
+            ...posts.map(({ path, text }) => ({
               path: sourcePath(path),
               contents: encode(new TextEncoder().encode(text)),
-            },
+            })),
             ...images.map(({ name, data }) => ({
               path: "public/image/studio/" + name,
               contents: data,
@@ -83,18 +89,30 @@ export function github(token) {
       );
       return data.createCommitOnBranch.commit.oid;
     },
+    async recentRuns() {
+      const r = await call(
+        "/repos/" + repo + "/actions/workflows/deploy.yml/runs?per_page=100",
+      );
+      const statuses = new Map();
+      for (const run of r.workflow_runs)
+        if (!statuses.has(run.head_sha))
+          statuses.set(run.head_sha, runStatus(run));
+      return statuses;
+    },
     async status(sha) {
       const r = await call(
         "/repos/" + repo + "/actions/workflows/deploy.yml/runs?head_sha=" + sha,
       );
-      const run = r.workflow_runs[0];
-      return !run
-        ? "已提交"
-        : run.status !== "completed"
-          ? "部署中"
-          : run.conclusion === "success"
-            ? "已上线"
-            : "部署失败 · " + run.conclusion;
+      return runStatus(r.workflow_runs[0]);
     },
   };
+}
+function runStatus(run) {
+  return !run
+    ? "已提交"
+    : run.status !== "completed"
+      ? "部署中"
+      : run.conclusion === "success"
+        ? "已上线"
+        : "部署失败 · " + run.conclusion;
 }
