@@ -1,3 +1,4 @@
+import { destination, postUrl } from "./formats.js";
 import {
   lyricPattern,
   collections,
@@ -333,6 +334,12 @@ async function route(req, env, local) {
             validRef(doc) &&
             doc.id === r.id &&
             doc.section === r.section &&
+            Boolean(doc.deleting) === Boolean(r.deleting) &&
+            (!doc.deleting ||
+              (doc.ready &&
+                doc.base &&
+                doc.base === r.base &&
+                doc.id !== listId)) &&
             (!batch || doc.ready === true),
           r.id + " 版本或待发布状态已改变，请刷新",
           409,
@@ -343,7 +350,7 @@ async function route(req, env, local) {
     const drafts = await readDrafts();
     if (p === "/api/withdraw") {
       const result = await db(
-        `UPDATE drafts SET data=json_set(data,'$.ready',json('false')),version=version+1,updated=? WHERE ${match} AND (SELECT count(*) FROM drafts WHERE ${match})=?`,
+        `UPDATE drafts SET data=json_remove(json_set(data,'$.ready',json('false')),'$.deleting'),version=version+1,updated=? WHERE ${match} AND (SELECT count(*) FROM drafts WHERE ${match})=?`,
         now,
         keys,
         keys,
@@ -357,18 +364,38 @@ async function route(req, env, local) {
       images = new Map(),
       posts = [];
     for (const draft of drafts) {
-      const path =
-        draft.id === listId
-          ? listId
-          : draft.section + "/" + draft.id.split("/")[1];
+      const path = destination(draft);
+      const source = files[draft.id];
       check(
-        !paths.has(path) &&
-          (!draft.base || path === draft.id) &&
-          (files[path]?.base || null) === draft.base,
+        (source?.base || null) === draft.base,
         "《" + draft.title + "》" + conflict,
         409,
       );
-      paths.add(path);
+      const previous = draft.base && draft.id !== path ? draft.id : undefined;
+      const route = postUrl(path);
+      check(
+        !paths.has(route) &&
+          !Object.keys(files).some(
+            (id) => id !== draft.id && postUrl(id) === route,
+          ),
+        "目标链接 " + route + " 已存在，为避免覆盖已停止发布。",
+        409,
+      );
+      paths.add(route);
+      if (draft.deleting) {
+        const original = parse(draft.id, source);
+        check(!original.draft, "只能删除已发布的文章");
+        posts.push({ path, title: original.title, deleted: true });
+        continue;
+      }
+      if (path !== draft.id) {
+        check(!kind(path) && !kind(draft.id), "专用页面无法迁移");
+        const other = await db(
+          "SELECT id FROM drafts WHERE lower(id)=lower(?)",
+          path,
+        ).first();
+        check(!other, "目标位置已有同名草稿，请先处理草稿。", 409);
+      }
       let text;
       try {
         text = serialize(draft);
@@ -393,12 +420,12 @@ async function route(req, env, local) {
         text = text.replaceAll("/api/image/" + name, "/image/studio/" + name);
       }
       check(!text.includes("/api/image/"), "图片地址异常");
-      posts.push({ path, text, title: draft.title });
+      posts.push({ path, text, title: draft.title, previous });
     }
     // Recheck after network reads. Concurrent saves during the commit survive cleanup.
     await readDrafts();
     const sha = await repo.commit(head, posts, [...images.values()]);
-    const entries = posts.map(({ path, title }) => ({ path, title }));
+    const entries = posts.map(({ text, ...entry }) => entry);
     const release = { sha, path: entries[0].path, entries };
     try {
       await env.DB.batch([
@@ -429,7 +456,12 @@ async function route(req, env, local) {
   if (p === "/api/save") {
     delete d.original;
     delete d.stale;
-    if (d.ready) serialize({ ...d });
+    if (d.deleting)
+      check(
+        d.deleting === true && d.id !== listId && d.ready === true && !!d.base,
+        "只能删除已发布的文章",
+      );
+    else if (d.ready) serialize({ ...d });
     const data = JSON.stringify(d);
     check(data.length < 300000 && typeof d.body === "string", "文章过长");
     const result =

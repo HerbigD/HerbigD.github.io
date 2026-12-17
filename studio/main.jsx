@@ -1,7 +1,13 @@
 import { Review, Changes } from "./Review.jsx";
 import { Lyric, normalizeLyrics } from "./lyric.js";
 import Blocks from "./Blocks.jsx";
-import { kind, pack } from "./formats.js";
+import {
+  kind,
+  pack,
+  destination,
+  postUrl,
+  publicationWarning,
+} from "./formats.js";
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { useEditor, EditorContent } from "@tiptap/react";
@@ -119,7 +125,9 @@ function App() {
       setRelease({
         ...result,
         status: local ? "本地已发布" : "已提交",
-        path: "/" + result.path.replace(/\.md$/, "").toLowerCase() + "/",
+        path: result.entries?.[0]?.deleted
+          ? "/" + result.path.split("/")[0] + "/"
+          : postUrl(result.path),
       });
       tab("全部");
       search("");
@@ -288,7 +296,9 @@ function App() {
                 }
               >
                 {local || release.status === "已上线"
-                  ? "查看文章 ↗"
+                  ? release.entries?.[0]?.deleted
+                    ? "查看栏目 ↗"
+                    : "查看文章 ↗"
                   : "查看部署 ↗"}
               </a>
             </div>
@@ -341,13 +351,15 @@ function App() {
               <small className={d.draft ? "wine" : ""}>
                 {d.stale
                   ? "冲突"
-                  : d.ready
-                    ? "待发布"
-                    : d.draft
-                      ? "草稿"
-                      : d.section !== "belongings" && d.date < "2026"
-                        ? "隐藏"
-                        : "已发布"}
+                  : d.deleting
+                    ? "待删除"
+                    : d.ready
+                      ? "待发布"
+                      : d.draft
+                        ? "草稿"
+                        : d.section !== "belongings" && d.date < "2026"
+                          ? "隐藏"
+                          : "已发布"}
               </small>
               <ChevronRight />
             </button>
@@ -420,7 +432,11 @@ function Desk({ initial, close, readOnly = false }) {
     uploading = useRef(false);
   const annual = doc.section === "list",
     item = doc.section === "belongings";
-  const frozen = readOnly || initial.locked || initial.stale;
+  const original = initial.original || (initial.base ? initial : null);
+  const published = original && !original.draft && !annual;
+  const deleting = !!doc.deleting;
+  const frozen = readOnly || initial.locked || initial.stale || deleting;
+  const moving = doc.base && !deleting && destination(doc) !== doc.id;
   function change(fields) {
     const next = { ...current.current, ready: false, ...fields };
     if (!next.id)
@@ -525,7 +541,7 @@ function Desk({ initial, close, readOnly = false }) {
   });
   useEffect(() => {
     editor?.setEditable(!busy && !preview && !frozen, false);
-  }, [editor, busy, preview]);
+  }, [editor, busy, preview, frozen]);
   async function enqueue() {
     lock(true);
     try {
@@ -534,6 +550,42 @@ function Desk({ initial, close, readOnly = false }) {
       await close();
     } catch (e) {
       error(e.message);
+      lock(false);
+    }
+  }
+  async function toggleDeletion() {
+    if (
+      !deleting &&
+      !confirm(
+        "将《" +
+          original.title +
+          "》标记为待删除？确认发布前，线上文章仍然可见。",
+      )
+    )
+      return;
+    lock(true);
+    try {
+      if (deleting && doc.cleanRemoval) {
+        clearTimeout(timer.current);
+        await queue.current;
+        if (version.current)
+          await api("discard", {
+            id: doc.id,
+            section: doc.section,
+            version: version.current,
+          });
+        await close();
+      } else {
+        change({
+          deleting: !deleting,
+          ready: !deleting,
+          cleanRemoval: !deleting && initial === doc && !initial.version,
+        });
+        await save();
+      }
+    } catch (e) {
+      error(e.message);
+    } finally {
       lock(false);
     }
   }
@@ -567,9 +619,16 @@ function Desk({ initial, close, readOnly = false }) {
     if (
       publish &&
       !confirm(
-        local
-          ? "发布到本地博客副本？原仓库不会改变。"
-          : "确认将正文和图片提交到 GitHub 并公开发布？",
+        [
+          publicationWarning([doc]),
+          local
+            ? "确认提交到本地博客副本？"
+            : deleting
+              ? "确认从 GitHub 仓库删除这篇文章并更新网站？未发布的修改也会丢弃。"
+              : "确认将正文和图片提交到 GitHub 并公开发布？",
+        ]
+          .filter(Boolean)
+          .join("\n"),
       )
     )
       return;
@@ -580,6 +639,8 @@ function Desk({ initial, close, readOnly = false }) {
       await save();
       const sha = publish
         ? await api("publish", {
+            deleting,
+            base: doc.base,
             id: doc.id,
             section: doc.section,
             version: version.current,
@@ -668,10 +729,16 @@ function Desk({ initial, close, readOnly = false }) {
             </button>
             <button
               className="primary"
-              disabled={unavailable}
+              disabled={deleting ? busy || loading || doc.stale : unavailable}
               onClick={() => finish(true)}
             >
-              {local ? "本地发布" : "立即发布"}
+              {deleting
+                ? local
+                  ? "本地确认删除"
+                  : "确认删除"
+                : local
+                  ? "本地发布"
+                  : "立即发布"}
             </button>
           </aside>
         )}
@@ -688,7 +755,7 @@ function Desk({ initial, close, readOnly = false }) {
           </button>
         </div>
       )}
-      {!readOnly && frozen && (
+      {!readOnly && (doc.stale || initial.locked) && (
         <div className="notice">
           {doc.stale
             ? "仓库版本已改变，草稿已保留。请复制内容后核对原文件。"
@@ -698,19 +765,42 @@ function Desk({ initial, close, readOnly = false }) {
       {!readOnly && initial.ready && !doc.ready && (
         <small>修改后已退回草稿，请重新加入待发布。</small>
       )}
-      {!preview && (initial.version > 0 || doc !== initial) && (
-        <div className="draftControls">
-          <Changes
-            doc={{
-              ...doc,
-              original: initial.original || (initial.base ? initial : null),
-            }}
-          />
-          <button disabled={busy || loading} onClick={discard}>
-            {initial.base ? "放弃修改并恢复原文" : "删除草稿"}
+      {!readOnly && !preview && published && !initial.stale && (
+        <div className="managePost">
+          {deleting ? (
+            <span>待删除 · 返回写作台可批量发布，也可在此确认删除。</span>
+          ) : moving ? (
+            <span>
+              {postUrl(doc.id)} → {postUrl(destination(doc))}
+              。发布后旧链接失效。
+            </span>
+          ) : (
+            <span>已发布 · {postUrl(doc.id)}</span>
+          )}
+          <button
+            className="removePost"
+            disabled={busy || loading}
+            onClick={toggleDeletion}
+          >
+            {deleting ? "撤销删除" : "删除已发布文章"}
           </button>
         </div>
       )}
+      {!preview &&
+        (!deleting || initial.stale) &&
+        (initial.version > 0 || doc !== initial) && (
+          <div className="draftControls">
+            <Changes
+              doc={{
+                ...doc,
+                original: initial.original || (initial.base ? initial : null),
+              }}
+            />
+            <button disabled={busy || loading} onClick={discard}>
+              {initial.base ? "放弃修改并恢复原文" : "删除草稿"}
+            </button>
+          </div>
+        )}
       <section className="paper">
         {preview ? (
           <header className="post-header">
@@ -738,7 +828,7 @@ function Desk({ initial, close, readOnly = false }) {
               <div className="meta">
                 <select
                   aria-label="栏目"
-                  disabled={!!initial.base}
+                  disabled={!!kind(initial.id)}
                   {...field("section")}
                 >
                   {Object.entries(sections).map(([v, t]) => (

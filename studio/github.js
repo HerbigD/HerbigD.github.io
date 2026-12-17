@@ -60,22 +60,33 @@ export function github(token) {
       return { head: target.ref.target.oid, files };
     },
     async commit(head, posts, images) {
+      const deletions = posts
+        .map((p) => (p.deleted ? p.path : p.previous))
+        .filter(Boolean)
+        .map((id) => ({ path: sourcePath(id) }));
       const input = {
         branch: { repositoryNameWithOwner: repo, branchName: "master" },
         expectedHeadOid: head,
         message: {
           headline:
             posts.length === 1
-              ? "Publish " + posts[0].path
+              ? (posts[0].deleted
+                  ? "Delete "
+                  : posts[0].previous
+                    ? "Move "
+                    : "Publish ") + posts[0].path
               : "Publish " + posts.length + " blog updates",
           body: posts.map((p) => p.path).join("\n"),
         },
         fileChanges: {
+          deletions,
           additions: [
-            ...posts.map(({ path, text }) => ({
-              path: sourcePath(path),
-              contents: encode(new TextEncoder().encode(text)),
-            })),
+            ...posts
+              .filter((p) => !p.deleted)
+              .map(({ path, text }) => ({
+                path: sourcePath(path),
+                contents: encode(new TextEncoder().encode(text)),
+              })),
             ...images.map(({ name, data }) => ({
               path: "public/image/studio/" + name,
               contents: data,

@@ -116,3 +116,41 @@ export function pack(type, { blocks, comments, intro }) {
 // Older diary entries sometimes omit the closing figure tag.
 export const lyricPattern =
   /<figure class="lyric">\s*<blockquote>((?:[^<]|<br\s*\/?>)*)<\/blockquote>(?:\s*<figcaption>([^<]*)<\/figcaption>)?(?:\s*<\/figure>)?/gi;
+
+export function destination(doc) {
+  if (doc.id === listId || doc.deleting) return doc.id;
+  return doc.section + "/" + doc.id.split("/")[1];
+}
+export const postUrl = (id) =>
+  "/" + id.replace(/\.md$/, "").toLowerCase() + "/";
+export function operation(doc) {
+  if (doc.deleting) return "删除";
+  if (!doc.base) return "新增";
+  return destination(doc) === doc.id ? "修改" : "迁移";
+}
+export function publicationWarning(docs) {
+  return docs
+    .map((d) => {
+      if (d.deleting)
+        return (
+          "删除《" +
+          (d.original?.title || d.title) +
+          "》 " +
+          postUrl(d.id) +
+          "（保留图片和 Git 历史）"
+        );
+      if (operation(d) === "迁移")
+        return (
+          "迁移《" +
+          d.title +
+          "》 " +
+          postUrl(d.id) +
+          " → " +
+          postUrl(destination(d)) +
+          "，旧链接将失效"
+        );
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}

@@ -89,13 +89,17 @@ const repo = {
     function write(path, content) {
       const file = root + "/" + path;
       backups.set(file, existsSync(file) ? readFileSync(file) : null);
-      writeFileSync(file, content);
+      if (content === undefined) unlinkSync(file);
+      else writeFileSync(file, content);
     }
     try {
       mkdirSync(root + "/public/image/studio", { recursive: true });
       for (const { name, data } of images)
         write("public/image/studio/" + name, Buffer.from(data, "base64"));
-      for (const { path, text } of posts) write(sourcePath(path), text);
+      for (const { path, text, deleted, previous } of posts) {
+        if (previous) write(sourcePath(previous));
+        write(sourcePath(path), deleted ? undefined : text);
+      }
       await promisify(execFile)(
         resolve("../node_modules/.bin/astro"),
         ["build", "--outDir", "./dist-next"],

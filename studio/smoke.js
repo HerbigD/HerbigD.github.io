@@ -90,6 +90,40 @@ try {
       rendered.includes("测试结果"),
   );
   console.log("batch OK");
+  // Only modify the throwaway articles in the test copy.
+  await click("一起发布");
+  const section = page.getByLabel("栏目", { exact: true });
+  assert.equal(await section.inputValue(), "thoughts");
+  await section.selectOption("diary");
+  await page.getByLabel("分类", { exact: true }).selectOption("tennis");
+  const urls = (await page.locator(".managePost span").innerText()).match(
+    /\/(?:thoughts|diary)\/[^/]+\//g,
+  );
+  const request = (path) => page.request.get("http://127.0.0.1:4491" + path);
+  assert.equal((await request(urls[0])).status(), 200);
+  await click("加入待发布");
+  await click("待发布 (1)");
+  await click("本地发布 1 项");
+  await page.getByText("待发布 (0)").waitFor({ timeout: 20000 });
+  assert.equal((await request(urls[0])).status(), 404);
+  assert((await (await request(urls[1])).text()).includes("批量测试"));
+  await click("一起发布");
+  assert.equal(
+    await page.getByLabel("分类", { exact: true }).inputValue(),
+    "tennis",
+  );
+  await click("删除已发布文章");
+  await click("撤销删除");
+  await click("一起发布");
+  await click("删除已发布文章");
+  await click("写作台");
+  assert.equal((await request(urls[1])).status(), 200);
+  await click("待发布 (1)");
+  await click("本地发布 1 项");
+  await page.getByText("待发布 (0)").waitFor({ timeout: 20000 });
+  assert.equal((await request(urls[1])).status(), 404);
+  assert(!(await (await request("/archive/")).text()).includes("一起发布"));
+  console.log("move and delete OK");
 
   await click("新建文章");
   const title = "写作测试 " + Date.now();
@@ -120,7 +154,10 @@ try {
   await page.goto(url);
   assert.equal(await page.locator("h1").innerText(), title);
   assert(
-    await page.locator("article img").evaluate((el) => el.naturalWidth > 0),
+    await page.locator("article img").evaluate(async (el) => {
+      await el.decode();
+      return el.naturalWidth > 0;
+    }),
   );
   await page.goto(base);
   await page.setViewportSize({ width: 375, height: 780 });
@@ -169,10 +206,19 @@ try {
       .locator(".media-cover-card")
       .filter({ hasText: itemTitle })
       .locator("img")
-      .evaluate((el) => el.naturalWidth > 0),
+      .evaluate(async (el) => {
+        await el.decode();
+        return el.naturalWidth > 0;
+      }),
   );
   await page.goto(base);
+  await click(itemTitle);
+  await click("删除已发布文章");
+  await click("本地确认删除");
+  await page.getByText("查看栏目 ↗").waitFor({ timeout: 20000 });
+  assert.equal((await page.request.get(itemUrl)).status(), 404);
   await click("2026 List");
+  assert.equal(await page.getByText("删除已发布文章").count(), 0);
   await page.waitForSelector(".blocks");
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   const movie = page.locator(".blocks section").first();

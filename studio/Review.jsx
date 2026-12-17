@@ -1,3 +1,4 @@
+import { publicationWarning, operation, postUrl } from "./formats.js";
 import React, { useState, useEffect } from "react";
 import { diffLines } from "diff";
 import { ArrowLeft } from "lucide-react";
@@ -14,7 +15,7 @@ const labels = {
   excerpt: "摘要",
 };
 function content(doc) {
-  if (!doc) return "";
+  if (!doc || doc.deleting) return "";
   return [
     ...Object.entries(labels)
       .filter(([key]) => doc[key])
@@ -86,16 +87,26 @@ export function Review({ docs, api, close, local, history, preview, edit }) {
     if (
       publish &&
       !confirm(
-        local
-          ? "将所选 " + count + " 项发布到本地副本？"
-          : "确认将所选 " + count + " 项一次提交至 GitHub 并公开发布？",
+        [
+          publicationWarning(chosen),
+          chosen.some((d) => d.deleting)
+            ? "删除会丢弃该文章未发布的修改。"
+            : "",
+          local
+            ? "将所选 " + count + " 项发布到本地副本？"
+            : "确认将所选 " + count + " 项一次提交至 GitHub 并更新网站？",
+        ]
+          .filter(Boolean)
+          .join("\n"),
       )
     )
       return;
     lock(true);
     try {
       const result = await api(action, {
-        items: chosen.map(({ id, version, section }) => ({
+        items: chosen.map(({ id, version, section, deleting, base }) => ({
+          deleting,
+          base,
           id,
           version,
           section,
@@ -151,24 +162,31 @@ export function Review({ docs, api, close, local, history, preview, edit }) {
                   </a>
                 )}
               </div>
-              {r.entries.map((e) => (
-                <a
-                  key={e.path}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="record"
-                  href={
-                    (local
-                      ? "http://127.0.0.1:" + (Number(location.port) + 1)
-                      : "https://herbigd.github.io") +
-                    "/" +
-                    e.path.replace(/\.md$/, "").toLowerCase() +
-                    "/"
-                  }
-                >
-                  {e.title} ↗
-                </a>
-              ))}
+              {r.entries.map((e) =>
+                e.deleted ? (
+                  <p key={e.path} className="record">
+                    已删除 · {e.title}
+                  </p>
+                ) : (
+                  <a
+                    key={e.path}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="record"
+                    href={
+                      (local
+                        ? "http://127.0.0.1:" + (Number(location.port) + 1)
+                        : "https://herbigd.github.io") +
+                      "/" +
+                      e.path.replace(/\.md$/, "").toLowerCase() +
+                      "/"
+                    }
+                  >
+                    {e.previous ? "已迁移 · " : ""}
+                    {e.title} ↗
+                  </a>
+                ),
+              )}
               {!local && (
                 <a
                   href={github + "/commit/" + r.sha}
@@ -217,21 +235,32 @@ export function Review({ docs, api, close, local, history, preview, edit }) {
                       )
                     }
                   />{" "}
-                  {d.title}
+                  {d.deleting ? d.original?.title || d.title : d.title}
                 </label>
                 <aside>
                   <button disabled={busy} onClick={() => preview(d)}>
                     预览
                   </button>
                   <button disabled={busy} onClick={() => edit(d)}>
-                    编辑
+                    {d.deleting ? "管理删除" : "编辑"}
                   </button>
                 </aside>
               </div>
               <small>
-                {d.base ? "修改" : "新增"} ·{" "}
-                {d.section === "list" ? "2026 List" : d.section}
+                {operation(d)} ·{" "}
+                {d.deleting
+                  ? postUrl(d.id)
+                  : operation(d) === "迁移"
+                    ? d.id.split("/")[0] + " → " + d.section
+                    : d.section === "list"
+                      ? "2026 List"
+                      : d.section}
               </small>
+              {d.deleting && (
+                <p className="wine">
+                  发布时删除此文，图片和 Git 历史保留。退回草稿箱可取消删除。
+                </p>
+              )}
               {d.stale && (
                 <p role="alert">仓库版本已变化，请先取消勾选或处理冲突。</p>
               )}

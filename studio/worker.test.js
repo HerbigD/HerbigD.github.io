@@ -170,6 +170,52 @@ test("batch is all-or-nothing, deduplicates media and retains later changes", as
       { DB },
       repo,
     );
+  const moved = {
+    id: "thoughts/test.md",
+    section: "diary",
+    title: "move",
+    body: "move",
+    date: "2026-12-16",
+    version: 0,
+    base: "base",
+    ready: true,
+  };
+  files[moved.id] = { base: "base" };
+  moved.version = await (await post("save", moved)).json();
+  assert.equal((await post("publish", moved)).status, 409);
+  assert.equal((await post("discard", moved)).status, 200);
+  assert.equal(
+    (
+      await post("save", {
+        ...moved,
+        id: listId,
+        section: "list",
+        deleting: true,
+        version: 0,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (await post("save", { ...moved, deleting: true, version: 0, base: null }))
+      .status,
+    400,
+  );
+  const deletion = {
+    ...moved,
+    section: "thoughts",
+    deleting: true,
+    version: 0,
+  };
+  deletion.version = await (await post("save", deletion)).json();
+  assert.equal(
+    (await post("publish", { ...deletion, deleting: false })).status,
+    409,
+  );
+  files[moved.id].base = "changed";
+  assert.equal((await post("publish", deletion)).status, 409);
+  assert.equal((await post("discard", deletion)).status, 200);
+  delete files[moved.id];
   const items = ["one", "test", "other"].map((name) => ({
     id: "diary/" + name + ".md",
     section: "diary",
@@ -208,6 +254,10 @@ test("one GitHub mutation contains all paths with expected head", async (t) => {
   const mock = t.mock.method(globalThis, "fetch", async (_, opts) => {
     const input = JSON.parse(opts.body).variables.input;
     assert.equal(input.expectedHeadOid, "before");
+    assert.deepEqual(input.fileChanges.deletions, [
+      { path: "src/content/thoughts/test.md" },
+      { path: "src/content/diary/old.md" },
+    ]);
     assert.deepEqual(
       input.fileChanges.additions.map((a) => a.path),
       [
@@ -225,7 +275,8 @@ test("one GitHub mutation contains all paths with expected head", async (t) => {
       "before",
       [
         { path: listId, text: "清单" },
-        { path: "diary/test.md", text: "日记" },
+        { path: "diary/test.md", text: "日记", previous: "thoughts/test.md" },
+        { path: "diary/old.md", deleted: true },
       ],
       [{ name: "a.webp", data: "AQID" }],
     ),
