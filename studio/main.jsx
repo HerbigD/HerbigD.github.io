@@ -1,3 +1,4 @@
+import { splitQuestions } from "./questions.js";
 import { Review, Changes } from "./Review.jsx";
 import { Lyric, normalizeLyrics } from "./lyric.js";
 import Blocks from "./Blocks.jsx";
@@ -521,6 +522,10 @@ function Desk({ initial, close, readOnly = false }) {
     add(files);
     return true;
   }
+  const questions = React.useMemo(
+    () => splitQuestions(initial.body),
+    [initial.body],
+  );
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ underline: false, link: { openOnClick: false } }),
@@ -529,7 +534,13 @@ function Desk({ initial, close, readOnly = false }) {
       Markdown,
     ],
     editable: !frozen,
-    content: initial.parts ? "" : normalizeLyrics(initial.body),
+    content: initial.parts
+      ? ""
+      : normalizeLyrics(
+          questions.list
+            ? questions.intro.replace(/(?:\s|&nbsp;)+$/, "")
+            : questions.intro,
+        ),
     contentType: "markdown",
     shouldRerenderOnTransaction: true,
     editorProps: {
@@ -537,7 +548,12 @@ function Desk({ initial, close, readOnly = false }) {
       handlePaste: intercept,
       handleDrop: intercept,
     },
-    onUpdate: ({ editor }) => change({ body: editor.getMarkdown() }),
+    onUpdate: ({ editor }) =>
+      change({
+        body:
+          editor.getMarkdown() +
+          (questions.list ? "\n\n" + questions.list : ""),
+      }),
   });
   useEffect(() => {
     editor?.setEditable(!busy && !preview && !frozen, false);
@@ -948,8 +964,20 @@ function Desk({ initial, close, readOnly = false }) {
             )}
             <EditorContent
               editor={editor}
-              className={preview ? "preview" : "write"}
+              className={
+                preview
+                  ? "preview"
+                  : questions.list
+                    ? "write short-intro"
+                    : "write"
+              }
             />
+            {questions.list && (
+              <div
+                className="question-preview"
+                dangerouslySetInnerHTML={{ __html: questions.list }}
+              />
+            )}
             {preview ? (
               <p className="post-end">— 完 —</p>
             ) : (

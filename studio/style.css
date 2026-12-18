@@ -553,3 +553,14 @@ textarea:focus-visible {
 .removePost:hover {
   text-decoration: underline;
 }
+.write.short-intro .prose {
+  min-height: 0;
+}
+.question-preview .yq-head {
+  top: 60px;
+}
+@media (max-width: 600px) {
+  .question-preview .yq-head {
+    top: 93px;
+  }
+}

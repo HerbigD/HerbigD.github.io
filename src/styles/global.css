@@ -236,3 +236,23 @@ main{flex:1;padding:var(--space-12) 0 var(--space-16)}
   .prose .now > :not(h2){border-top:0;padding-top:0;padding-left:0}
   .prose .now h2{padding-top:var(--space-6)}
 }
+
+/* Annual questions. Both translations share one grid cell to keep the reading position. */
+.year-questions{margin-top:1.15rem;--yq-rule:1px solid var(--color-border)}
+.yq-head,.yq-switch,.yq-source{display:flex;align-items:center;font:14px/1.6 var(--font-sans)}
+.yq-head{position:sticky;top:0;z-index:1;justify-content:space-between;padding:12px 0;background:var(--color-bg);border-block:var(--yq-rule)}
+.yq-head>span{font:14px var(--font-type);letter-spacing:.1em;color:var(--color-accent)}
+.yq-switch{background:var(--color-surface);padding:3px;border-radius:20px}
+.yq-switch label{position:relative;cursor:pointer;padding:4px 14px;border-radius:18px;color:var(--color-text-soft)}
+.yq-switch input{position:absolute;opacity:0;inset:0;width:100%;height:100%;cursor:pointer}
+.yq-switch label:has(:checked){background:var(--color-accent);color:var(--color-bg)}
+.yq-switch label:has(:focus-visible){outline:2px solid var(--color-accent);outline-offset:3px}
+.year-questions ol{list-style:none;counter-reset:question;padding:.55rem 0}
+.year-questions ol>li{display:grid;grid-template-columns:2.8rem 1fr;counter-increment:question;margin:0;padding:.8rem 0;font:1.16rem/1.65 var(--font-serif)}
+.year-questions li::before{content:counter(question,decimal-leading-zero);font:14px/1.9 var(--font-type);color:var(--color-accent)}
+.year-questions li span{grid-area:1/2;align-self:start}
+.year-questions li [lang="zh-Hans"]{font-size:1.04rem;line-height:1.85}
+.year-questions:not(:has([value="zh"]:checked)) li [lang="zh-Hans"],.year-questions:has([value="zh"]:checked) li [lang="en"]{visibility:hidden}
+.yq-source{padding-top:24px;gap:.75em;color:var(--color-text-muted);flex-wrap:wrap;font-size:13px}
+.yq-source a{color:inherit;text-decoration:underline;text-underline-offset:4px}
+.yq-source a:hover{color:var(--color-accent)}

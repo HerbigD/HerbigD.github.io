@@ -1,3 +1,4 @@
+import { splitQuestions } from "./questions.js";
 import { destination, postUrl } from "./formats.js";
 import {
   lyricPattern,
@@ -39,7 +40,9 @@ function parse(id, { base, text }) {
   const parts = type ? unpack(type, body) : null;
   const locked = type
     ? !parts
-    : /<(?!img\b|br\b)[a-z!]/i.test(body.replace(lyricPattern, ""));
+    : /<(?!img\b|br\b)[a-z!]/i.test(
+        splitQuestions(body).intro.replace(lyricPattern, ""),
+      );
   return {
     ...meta,
     id,

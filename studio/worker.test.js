@@ -284,3 +284,17 @@ test("one GitHub mutation contains all paths with expected head", async (t) => {
   );
   assert.equal(mock.mock.callCount(), 1);
 });
+
+import { questionList, splitQuestions } from "./questions.js";
+test("preserve the introduction and accept only generated bilingual list markup", () => {
+  const pairs = Array.from({ length: 40 }, (_, i) => [
+    "Q " + i + " <a> & B",
+    "问题 " + i,
+  ]);
+  const intro = "原文\n\n&nbsp;\n\n";
+  const list = questionList(pairs);
+  assert.deepEqual(splitQuestions(intro + list), { intro, list });
+  assert(!list.includes("<a>"));
+  assert.equal(splitQuestions(list.replace("English", "<script>")).list, "");
+  assert.throws(() => questionList(pairs.slice(1)));
+});
